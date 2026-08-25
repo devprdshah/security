@@ -1,22 +1,20 @@
 require('dotenv').config();
 const express = require("express");
 const bodyParser = require("body-parser");
-const ejs = require("ejs");
 const mongoose = require("mongoose");
 const session = require("express-session");
 const passport = require("passport");
 const passportLocalMongoose = require("passport-local-mongoose");
-const { framework } = require("passport");
 const GoogleStrategy = require("passport-google-oauth20").Strategy;
 const findOrCreate = require("mongoose-findorcreate");
-const { kStringMaxLength } = require("buffer");
-
 const FacebookStrategy = require("passport-facebook").Strategy;
-
-
-
-
+const {
+    createLocalAuthRedirect,
+    createOAuthVerifier,
+    redirectToSecrets
+} = require("./utils/auth");
 const app = express();
+const authenticateLocalAndRedirect = createLocalAuthRedirect(passport);
 
 app.use(express.static("public"));
 app.set('view engine', 'ejs');
@@ -73,12 +71,7 @@ passport.use(new GoogleStrategy({
     userProfileURL: "https://www.googleapis.com/oauth2/v3/userinfo"
 
 },
-    function (accessToken, refreshToken, profile, cb) {
-        console.log(profile);
-        User.findOrCreate({ googleId: profile.id }, function (err, user) {
-            return cb(err, user);
-        });
-    }
+    createOAuthVerifier(User, "googleId")
 ));
 
 
@@ -91,13 +84,7 @@ passport.use(new FacebookStrategy({
     clientSecret: process.env.APP_SECRET,
     callbackURL: "http://localhost:3000/auth/facebook/secrets"
 },
-    function (accessToken, refreshToken, profile, cb) {
-        console.log(profile);
-        console.log(profile.displayName);
-        User.findOrCreate({ facebookId: profile.id }, function (err, user) {
-            return cb(err, user);
-        });
-    }
+    createOAuthVerifier(User, "facebookId")
 ));
 
 
@@ -117,10 +104,7 @@ app.get("/auth/google",
 
 app.get("/auth/google/secrets",
     passport.authenticate("google", { failureRedirect: "/login" }),
-    function (req, res) {
-        // Successful authentication, redirect secrets.
-        res.redirect("/secrets");
-    });
+    redirectToSecrets);
 
 
 
@@ -131,10 +115,7 @@ app.get("/auth/facebook",
 
 app.get("/auth/facebook/secrets",
     passport.authenticate("facebook", { failureRedirect: "/login" }),
-    function (req, res) {
-        // Successful authentication, redirect home.
-        res.redirect("/secrets");
-    });
+    redirectToSecrets);
 
 
 
@@ -180,9 +161,7 @@ app.post("/register", function (req, res) {
             console.log(err);
             res.redirect("/register");
         } else {
-            passport.authenticate("local")(req, res, function () {
-                res.redirect("/secrets");
-            });
+            authenticateLocalAndRedirect(req, res);
         }
     });
 
@@ -200,9 +179,7 @@ app.post("/login", function (req, res) {
         if (err) {
             console.log(err);
         } else {
-            passport.authenticate("local")(req, res, function () {
-                res.redirect("/secrets");
-            });
+            authenticateLocalAndRedirect(req, res);
         }
 
     });
