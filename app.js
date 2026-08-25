@@ -22,6 +22,15 @@ app.use(express.static("public"));
 app.set('view engine', 'ejs');
 app.use(bodyParser.urlencoded({ extended: true }));
 
+const missingEnv = ["SECRET", "CLIENT_ID", "CLIENT_SECRET", "APP_ID", "APP_SECRET"].filter(function (name) {
+    return !process.env[name];
+});
+
+if (missingEnv.length > 0) {
+    console.error("Missing required environment variables: " + missingEnv.join(", "));
+    process.exit(1);
+}
+
 app.use(session({
     secret: process.env.SECRET,
     resave: false,
@@ -31,7 +40,6 @@ app.use(session({
 app.use(passport.initialize());
 app.use(passport.session());
 
-mongoose.connect("mongodb://localhost:27017/userDB");
 
 
 const userSchema = new mongoose.Schema({
@@ -58,9 +66,11 @@ passport.serializeUser(function (user, done) {
 });
 
 passport.deserializeUser(function (id, done) {
-    User.findById(id, function (err, user) {
-        done(err, user);
-    });
+    User.findById(id)
+        .then(function (user) {
+            done(null, user);
+        })
+        .catch(done);
 });
 
 
@@ -74,9 +84,11 @@ passport.use(new GoogleStrategy({
 
 },
     function (accessToken, refreshToken, profile, cb) {
-        console.log(profile);
         User.findOrCreate({ googleId: profile.id }, function (err, user) {
-            return cb(err, user);
+            if (err) {
+                return cb(err);
+            }
+            return cb(null, user);
         });
     }
 ));
@@ -92,10 +104,11 @@ passport.use(new FacebookStrategy({
     callbackURL: "http://localhost:3000/auth/facebook/secrets"
 },
     function (accessToken, refreshToken, profile, cb) {
-        console.log(profile);
-        console.log(profile.displayName);
         User.findOrCreate({ facebookId: profile.id }, function (err, user) {
-            return cb(err, user);
+            if (err) {
+                return cb(err);
+            }
+            return cb(null, user);
         });
     }
 ));
@@ -158,63 +171,89 @@ app.get("/secrets", function (req, res) {
 });
 
 
-app.get("/logout", function (req, res) {
+app.get("/logout", function (req, res, next) {
 
     req.logout(function (err) {
         if (err) {
-            console.log(err);
-        } else {
-            res.redirect("/");
+            return next(err);
         }
+        res.redirect("/");
     });
-
 
 });
 
 
 
-app.post("/register", function (req, res) {
+app.post("/register", function (req, res, next) {
 
     User.register({ username: req.body.username }, req.body.password, function (err, user) {
         if (err) {
-            console.log(err);
-            res.redirect("/register");
-        } else {
-            passport.authenticate("local")(req, res, function () {
-                res.redirect("/secrets");
-            });
+            console.error("Registration failed:", err);
+            return res.redirect("/register");
         }
+
+        req.login(user, function (loginErr) {
+            if (loginErr) {
+                return next(loginErr);
+            }
+            res.redirect("/secrets");
+        });
     });
 
 });
 
 
-app.post("/login", function (req, res) {
+app.post("/login", function (req, res, next) {
 
-    const user = new User({
-        username: req.body.username,
-        password: req.body.password
-    });
-
-    req.login(user, function (err) {
+    passport.authenticate("local", function (err, user) {
         if (err) {
-            console.log(err);
-        } else {
-            passport.authenticate("local")(req, res, function () {
-                res.redirect("/secrets");
-            });
+            return next(err);
         }
 
+        if (!user) {
+            return res.redirect("/login");
+        }
+
+        req.login(user, function (loginErr) {
+            if (loginErr) {
+                return next(loginErr);
+            }
+            res.redirect("/secrets");
+        });
+    })(req, res, next);
+
+});
+
+
+
+
+
+
+app.use(function (req, res) {
+    res.status(404).send("Not found.");
+});
+
+app.use(function (err, req, res, next) {
+    console.error("Unhandled request error:", err);
+
+    if (res.headersSent) {
+        return next(err);
+    }
+
+    res.status(500).send("Something went wrong. Please try again.");
+});
+
+process.on("unhandledRejection", function (reason) {
+    console.error("Unhandled promise rejection:", reason);
+});
+
+mongoose.connect("mongodb://localhost:27017/userDB")
+    .then(function () {
+        app.listen(3000, function () {
+            console.log("Server started on port 3000.");
+        });
+    })
+    .catch(function (err) {
+        console.error("Failed to connect to MongoDB:", err);
+        process.exit(1);
     });
-
-
-});
-
-
-
-
-
-
-app.listen(3000, function () {
-    console.log("Server started on port 3000.");
-});
